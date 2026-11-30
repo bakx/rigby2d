@@ -158,8 +158,9 @@ export function keyConstraint(doc, { animation, constraint, time, values, curve:
       const keys = channelKeys(anim, c.type, c.name, ch.channel, true);
       // Numeric c/c2/c3/c4 is the interoperable normalized curve representation; it also
       // preserves easing when a last key gains a successor in a later tool call.
-      const defaults = Object.fromEntries(ch.fields.map((f) => [f, f === 'value' ? c.data[ch.channel] ?? PHYSICS[ch.channel] ?? ch.defaults.value : keyField(c.data, f, ch.defaults)]));
-      const sampled = keys.length ? sampleRaw(keys, time, (k) => ch.fields.map((f) => keyField(k, f, ch.defaults))) : ch.fields.map((f) => defaults[f]);
+      const setup = ch.fields.map((f) => f === 'value' ? c.data[ch.channel] ?? PHYSICS[ch.channel] ?? ch.defaults.value : keyField(c.data, f, ch.defaults));
+      const spine40 = /^4\.0(?:\.|$)/.test(doc.header?.version ?? '');
+      const sampled = keys.length ? sampleRaw(keys, time, (k) => ch.fields.map((f) => keyField(k, f, ch.defaults)), setup, spine40) : setup;
       const key = setConstraintKey(anim, c.type, c.name, ch.channel, time, { ...Object.fromEntries(ch.fields.map((f, i) => [f, sampled[i]])), ...supplied });
       for (const f of ['curve', 'c2', 'c3', 'c4']) delete key[f];
       if (preset === 'stepped') key.curve = 'stepped';

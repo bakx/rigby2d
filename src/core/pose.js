@@ -2,7 +2,7 @@
 // Evaluated skeleton state: local and world transforms of every bone, slot state, mesh
 // deformation, draw order and constraints (IK, transform and path).
 
-import { keyIndexAt, sample, sampleComponent } from './animation.js';
+import { beforeFirstKey, keyIndexAt, sample, sampleComponent } from './animation.js';
 import { ease } from './curve.js';
 import {
   applyConstraintTimelines,
@@ -133,19 +133,18 @@ export class Pose {
   apply(sk, anim, time, alpha, add = false) {
     const hold = alpha >= 0.5;
     const spine40 = /^4\.0(?:\.|$)/.test(sk.header?.version ?? '');
-    const active = keys => keys?.length > 0 && (!spine40 || time >= keys[0].time);
     for (const t of anim.bones) {
       const bone = sk.bones[t.bone];
       if (!bone) continue;
       const setup = bone.setup;
       const L = this.local[t.bone];
       if (add) {
-        addBoneKeys(t, setup, L, time, alpha, spine40);
-        if (hold && active(t.inherit)) this.inherit[t.bone] = sample(t.inherit, time);
+        addBoneKeys(t, setup, L, time, alpha);
+        if (hold && t.inherit?.length) this.inherit[t.bone] = sample(t.inherit, time) ?? bone.inherit ?? 'normal';
         continue;
       }
       let { x, y, rotation, scale_x: sx, scale_y: sy, shear_x: hx, shear_y: hy } = L;
-      const has = active;
+      const has = (keys) => keys?.length > 0;
       if (has(t.rotate)) rotation = setup.rotation + sampleComponent(t.rotate, time, 0);
       if (has(t.translate)) {
         x = setup.x + sampleComponent(t.translate, time, 0);
@@ -154,18 +153,18 @@ export class Pose {
       if (has(t.translateX)) x = setup.x + sampleComponent(t.translateX, time, 0);
       if (has(t.translateY)) y = setup.y + sampleComponent(t.translateY, time, 0);
       if (has(t.scale)) {
-        sx = setup.scale_x * sampleComponent(t.scale, time, 0);
-        sy = setup.scale_y * sampleComponent(t.scale, time, 1);
+        sx = setup.scale_x * sampleComponent(t.scale, time, 0, 1);
+        sy = setup.scale_y * sampleComponent(t.scale, time, 1, 1);
       }
-      if (has(t.scaleX)) sx = setup.scale_x * sampleComponent(t.scaleX, time, 0);
-      if (has(t.scaleY)) sy = setup.scale_y * sampleComponent(t.scaleY, time, 0);
+      if (has(t.scaleX)) sx = setup.scale_x * sampleComponent(t.scaleX, time, 0, 1);
+      if (has(t.scaleY)) sy = setup.scale_y * sampleComponent(t.scaleY, time, 0, 1);
       if (has(t.shear)) {
         hx = (setup.shear_x ?? 0) + sampleComponent(t.shear, time, 0);
         hy = (setup.shear_y ?? 0) + sampleComponent(t.shear, time, 1);
       }
       if (has(t.shearX)) hx = (setup.shear_x ?? 0) + sampleComponent(t.shearX, time, 0);
       if (has(t.shearY)) hy = (setup.shear_y ?? 0) + sampleComponent(t.shearY, time, 0);
-      if (hold && has(t.inherit)) this.inherit[t.bone] = sample(t.inherit, time);
+      if (hold && has(t.inherit)) this.inherit[t.bone] = sample(t.inherit, time) ?? bone.inherit ?? 'normal';
       if (alpha >= 1) {
         L.x = x;
         L.y = y;
@@ -188,18 +187,25 @@ export class Pose {
       const i = t.slot;
       if (i >= this.attachment.length) continue;
       let s;
-      const slotSample = keys => active(keys) ? sample(keys, time) : undefined;
-      if (hold && (s = slotSample(t.attachment)) !== undefined) this.attachment[i] = s;
+      // Before a timeline's first key, the slot shows its setup attachment and colors.
+      const setup = sk.slots[i];
+      if (hold && t.attachment?.length) this.attachment[i] = (s = sample(t.attachment, time)) !== undefined ? s : setup.attachment;
       const color = this.color[i].slice();
       let dark = this.dark[i] ? this.dark[i].slice() : null;
-      if ((s = slotSample(t.color)) !== undefined) color.splice(0, 4, ...s);
-      if ((s = slotSample(t.rgb)) !== undefined) color.splice(0, 3, ...s);
-      if ((s = slotSample(t.alpha)) !== undefined) color[3] = s;
-      if ((s = slotSample(t.rgba2)) !== undefined) {
+      if (['color', 'rgb', 'alpha', 'rgba2', 'rgb2'].some((c) => beforeFirstKey(t[c], time))) {
+        if (beforeFirstKey(t.color, time) || beforeFirstKey(t.rgba2, time)) color.splice(0, 4, ...setup.color);
+        if (beforeFirstKey(t.rgb, time) || beforeFirstKey(t.rgb2, time)) color.splice(0, 3, ...setup.color.slice(0, 3));
+        if (beforeFirstKey(t.alpha, time)) color[3] = setup.color[3];
+        if ((beforeFirstKey(t.rgba2, time) || beforeFirstKey(t.rgb2, time)) && setup.dark) dark = setup.dark.slice();
+      }
+      if ((s = sample(t.color, time)) !== undefined) color.splice(0, 4, ...s);
+      if ((s = sample(t.rgb, time)) !== undefined) color.splice(0, 3, ...s);
+      if ((s = sample(t.alpha, time)) !== undefined) color[3] = s;
+      if ((s = sample(t.rgba2, time)) !== undefined) {
         color.splice(0, 4, ...s.slice(0, 4));
         dark = s.slice(4, 7);
       }
-      if ((s = slotSample(t.rgb2)) !== undefined) {
+      if ((s = sample(t.rgb2, time)) !== undefined) {
         color.splice(0, 3, ...s.slice(0, 3));
         dark = s.slice(3, 6);
       }
@@ -208,7 +214,7 @@ export class Pose {
       if (dark) this.dark[i] = (this.dark[i] ?? dark).map((c, k) => lerp(c, dark[k], alpha));
     }
     for (const t of anim.deform) {
-      if (!active(t.keys)) continue;
+      if (!t.keys.length) continue;
       const slot = sk.slots[t.slot];
       const att = slot && sk.attachment(t.slot, t.attachment, t.skin ?? undefined);
       if (!att) continue;
@@ -226,7 +232,7 @@ export class Pose {
           const slot = sk.slots.findIndex((s) => s.name === slotName);
           if (slot < 0) continue;
           for (const [name, timelines] of Object.entries(atts)) {
-            if (!active(timelines.sequence) || this.attachment[slot] !== name) continue;
+            if (!timelines.sequence?.length || this.attachment[slot] !== name) continue;
             const att = sk.attachment(slot, name, skin === 'default' ? null : skin) ?? sk.attachment(slot, name);
             if (!att?.sequence) continue;
             const index = sequenceIndexAt(timelines.sequence, time, att.sequence.count ?? 1);
@@ -237,14 +243,21 @@ export class Pose {
     }
     if (hold && anim.drawOrder.length) {
       const i = keyIndexAt(anim.drawOrder, time);
-      if (i >= 0) this.drawOrder = applyDrawOrder(sk.slots.length, anim.drawOrder[i].value);
+      this.drawOrder = i >= 0 ? applyDrawOrder(sk.slots.length, anim.drawOrder[i].value) : sk.slots.map((_, k) => k);
     }
     applyConstraintTimelines(this.ensureConstraints(sk), this.constraintState, anim, time, alpha, spine40);
     for (const t of anim.ik) {
       const state = this.ik[t.constraint];
       if (!state) continue;
       const i = keyIndexAt(t.keys, time);
-      if (i < 0) continue;
+      if (i < 0) {
+        // Before the first key: the constraint's setup values.
+        const c = sk.ik[t.constraint];
+        state.mix = lerp(state.mix, c.mix, alpha);
+        state.softness = lerp(state.softness, c.softness, alpha);
+        if (hold) [state.bendPositive, state.compress, state.stretch] = [c.bendPositive, c.compress, c.stretch];
+        continue;
+      }
       const a = t.keys[i];
       const b = t.keys[i + 1];
       const frac = b && b.time > a.time && a.curve !== 'stepped' ? (time - a.time) / (b.time - a.time) : 0;
@@ -675,8 +688,8 @@ export class Pose {
  * Adds a bone timeline's change from the setup pose (times `alpha`) to local transform `L`:
  * offsets for rotation, translation and shear, a factor for scale (as Spine's additive blend).
  */
-function addBoneKeys(t, setup, L, time, alpha, firstKeyApplies = false) {
-  const has = (keys) => keys?.length > 0 && (!firstKeyApplies || time >= keys[0].time);
+function addBoneKeys(t, setup, L, time, alpha) {
+  const has = (keys) => keys?.length > 0;
   if (has(t.rotate)) L.rotation += sampleComponent(t.rotate, time, 0) * alpha;
   if (has(t.translate)) {
     L.x += sampleComponent(t.translate, time, 0) * alpha;
@@ -685,11 +698,11 @@ function addBoneKeys(t, setup, L, time, alpha, firstKeyApplies = false) {
   if (has(t.translateX)) L.x += sampleComponent(t.translateX, time, 0) * alpha;
   if (has(t.translateY)) L.y += sampleComponent(t.translateY, time, 0) * alpha;
   if (has(t.scale)) {
-    L.scale_x += setup.scale_x * (sampleComponent(t.scale, time, 0) - 1) * alpha;
-    L.scale_y += setup.scale_y * (sampleComponent(t.scale, time, 1) - 1) * alpha;
+    L.scale_x += setup.scale_x * (sampleComponent(t.scale, time, 0, 1) - 1) * alpha;
+    L.scale_y += setup.scale_y * (sampleComponent(t.scale, time, 1, 1) - 1) * alpha;
   }
-  if (has(t.scaleX)) L.scale_x += setup.scale_x * (sampleComponent(t.scaleX, time, 0) - 1) * alpha;
-  if (has(t.scaleY)) L.scale_y += setup.scale_y * (sampleComponent(t.scaleY, time, 0) - 1) * alpha;
+  if (has(t.scaleX)) L.scale_x += setup.scale_x * (sampleComponent(t.scaleX, time, 0, 1) - 1) * alpha;
+  if (has(t.scaleY)) L.scale_y += setup.scale_y * (sampleComponent(t.scaleY, time, 0, 1) - 1) * alpha;
   if (has(t.shear)) {
     L.shear_x = (L.shear_x ?? 0) + sampleComponent(t.shear, time, 0) * alpha;
     L.shear_y = (L.shear_y ?? 0) + sampleComponent(t.shear, time, 1) * alpha;
@@ -706,7 +719,8 @@ function sampleDeform(keys, time, n) {
     for (let j = 0; j < vertices.length && offset + j < n; j++) d[offset + j] = vertices[j];
     return d;
   };
-  const i = Math.max(0, keyIndexAt(keys, time));
+  const i = keyIndexAt(keys, time);
+  if (i < 0) return new Float64Array(n); // before the first key: the setup mesh
   const a = keys[i];
   const b = keys[i + 1];
   const from = expand(a);

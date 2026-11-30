@@ -141,7 +141,8 @@ all of its parameters, generated from the server itself.
 
 Key values are relative to the setup pose, as in the editor and the file formats: rotate,
 translate and shear values are added to it, scale values multiply it. An animation's duration
-grows to include new keys.
+grows to include new keys. Before a timeline’s first key, the setup value applies. Add a key at
+time 0 if the animation should start from a different value.
 
 For many edits at once (an animation with dozens of keys), use `batch_edit`:
 

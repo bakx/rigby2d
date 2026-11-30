@@ -83,7 +83,7 @@ test('raw key sampling: absolute 4.x curves, 3.8 curves and stepped keys', () =>
 
 test('4.0 constraint curves use the source runtime segment interpolation', () => {
   const keys = [{ value: 0, curve: [1 / 3, 2, 2 / 3, 2] }, { time: 1, value: 0 }];
-  assert.ok(close(sampleRaw(keys, 0.45, k => [k.value], true)[0], 1.47, 1e-5));
+  assert.ok(close(sampleRaw(keys, 0.45, k => [k.value], undefined, true)[0], 1.47, 1e-5));
 });
 
 // A straight path along +x from (0, 0) to (300, 0): points at x = 0, 150, 300.

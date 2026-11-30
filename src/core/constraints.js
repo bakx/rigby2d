@@ -214,29 +214,29 @@ export function applyConstraintTimelines(list, states, anim, time, alpha, sample
   if (!extra.transform && !extra.path && !extra.physics && !extra.slider) return;
   list.forEach((c, i) => {
     const state = states[i];
-    const active = keys => Array.isArray(keys) && keys.length && (!sampled || time >= (keys[0].time ?? 0));
     if (c.type === 'transform') {
       const keys = extra.transform?.[c.name];
-      if (!active(keys)) return;
+      if (!Array.isArray(keys) || !keys.length) return;
+      const setupMix = PROPS.map((p) => c.mix[p]);
       const legacy = keys.some((k) => k.rotateMix !== undefined || k.translateMix !== undefined || k.scaleMix !== undefined || k.shearMix !== undefined);
       const values = legacy
         ? sampleRaw(keys, time, (k) => {
             const t = k.translateMix ?? 1;
             const s = k.scaleMix ?? 1;
             return [k.rotateMix ?? 1, t, t, s, s, k.shearMix ?? 1];
-          }, sampled)
+          }, setupMix, sampled)
         : sampleRaw(keys, time, (k) => {
             const x = k.mixX ?? 1;
             const sx = k.mixScaleX ?? 1;
             return [k.mixRotate ?? 1, x, k.mixY ?? x, sx, k.mixScaleY ?? sx, k.mixShearY ?? 1];
-          }, sampled);
+          }, setupMix, sampled);
       PROPS.forEach((p, j) => (state.mix[p] += (values[j] - state.mix[p]) * alpha));
     } else if (c.type === 'slider') {
       const t = extra.slider?.[c.name];
       if (!t) return;
       for (const key of ['time', 'mix']) {
-        if (!active(t[key])) continue;
-        const [v] = sampleRaw(t[key], time, (k) => [k.value ?? (key === 'mix' ? 1 : 0)], sampled);
+        if (!Array.isArray(t[key]) || !t[key].length) continue;
+        const [v] = sampleRaw(t[key], time, (k) => [k.value ?? (key === 'mix' ? 1 : 0)], [c.setup[key]], sampled);
         state[key] += (v - state[key]) * alpha;
       }
     } else if (c.type === 'physics') {
@@ -248,27 +248,28 @@ export function applyConstraintTimelines(list, states, anim, time, alpha, sample
         if (!source) continue;
         for (const key of PHYSICS_VALUES) {
           const keys = source[key];
-          if (!active(keys) || (global && !c.globals[key])) continue;
-          const [v] = sampleRaw(keys, time, (k) => [k.value ?? 0], sampled);
+          if (!Array.isArray(keys) || !keys.length || (global && !c.globals[key])) continue;
+          const [v] = sampleRaw(keys, time, (k) => [k.value ?? 0], [c.setup[key]], sampled);
           state[key] += (v - state[key]) * alpha;
         }
       }
     } else if (c.type === 'path') {
       const t = extra.path?.[c.name];
       if (!t) return;
-      if (active(t.position)) {
-        const [v] = sampleRaw(t.position, time, (k) => [k.value ?? k.position ?? 0], sampled);
+      if (t.position?.length) {
+        const [v] = sampleRaw(t.position, time, (k) => [k.value ?? k.position ?? 0], [c.setup.position], sampled);
         state.position += (v - state.position) * alpha;
       }
-      if (active(t.spacing)) {
-        const [v] = sampleRaw(t.spacing, time, (k) => [k.value ?? k.spacing ?? 0], sampled);
+      if (t.spacing?.length) {
+        const [v] = sampleRaw(t.spacing, time, (k) => [k.value ?? k.spacing ?? 0], [c.setup.spacing], sampled);
         state.spacing += (v - state.spacing) * alpha;
       }
-      if (active(t.mix)) {
+      if (t.mix?.length) {
         const [r, x, y] = sampleRaw(t.mix, time, (k) =>
           k.rotateMix !== undefined || k.translateMix !== undefined
             ? [k.rotateMix ?? 1, k.translateMix ?? 1, k.translateMix ?? 1]
-            : [k.mixRotate ?? 1, k.mixX ?? 1, k.mixY ?? k.mixX ?? 1], sampled,
+            : [k.mixRotate ?? 1, k.mixX ?? 1, k.mixY ?? k.mixX ?? 1],
+          [c.setup.mixRotate, c.setup.mixX, c.setup.mixY], sampled,
         );
         state.mixRotate += (r - state.mixRotate) * alpha;
         state.mixX += (x - state.mixX) * alpha;
@@ -281,9 +282,10 @@ export function applyConstraintTimelines(list, states, anim, time, alpha, sample
 /**
  * Samples raw keys (as stored in the file) at `time`. `read(key)` returns the key's values.
  * Curves: "stepped", 4.x absolute control points (4 per value), or 3.8 normalized control points.
+ * Before the first key it returns `setup`, the constraint's setup values (as in Spine).
  */
-export function sampleRaw(keys, time, read, sampled = false) {
-  if (time < (keys[0].time ?? 0)) return read(keys[0]);
+export function sampleRaw(keys, time, read, setup, sampled = false) {
+  if (time < (keys[0].time ?? 0)) return setup ?? read(keys[0]);
   let i = 0;
   while (i + 1 < keys.length && (keys[i + 1].time ?? 0) <= time) i++;
   const a = keys[i];

@@ -95,6 +95,7 @@ export function runAction(app, action, ctx) {
     'file.open': () => app.openDialog(),
     'file.save': () => app.save(false),
     'file.saveAs': () => app.save(true),
+    'file.saveIncremental': () => app.saveIncremental(),
     'file.export': () => openExportDialog(app, 'json', app.saveVersion()),
     'menu.close': () => closeMenu?.(),
     'app.preferences': () => ctx.openPreferences?.(),
